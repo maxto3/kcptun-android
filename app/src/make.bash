@@ -1,61 +1,46 @@
 #!/bin/bash
+set -euo pipefail
 
-function try () {
-"$@" || exit -1
-}
-ANDROID_NDK_HOME=/opt/android/sdk/ndk/21.4.7075529
-[ -z "$ANDROID_NDK_HOME" ] && ANDROID_NDK_HOME=$ANDROID_HOME/ndk-bundle
-TOOLCHAIN=$(find $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/* -maxdepth 1 -type d -print -quit)/bin
+MIN_API="${1:-24}"
+VERSION="${2:-2.0.0}"
 
-DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-MIN_API=$1
-TARGET=$DIR/bin
-
-try mkdir -p $TARGET/armeabi-v7a $TARGET/x86 $TARGET/arm64-v8a $TARGET/x86_64
-
-export GOPATH=$DIR
-
-pushd $DIR/kcptun/client
-
-if [ ! -f "$TARGET/armeabi-v7a/libkcptun.so" ] || [ ! -f "$TARGET/arm64-v8a/libkcptun.so" ] ||
-   [ ! -f "$TARGET/x86/libkcptun.so" ] || [ ! -f "$TARGET/x86_64/libkcptun.so" ]; then
-
-    echo "Get dependences for kcptun"
-    go get -v
-    echo "Cross compile kcptun for arm"
-    if [ ! -f "$TARGET/armeabi-v7a/libkcptun.so" ]; then
-        try env CGO_ENABLED=1 CC=$TOOLCHAIN/armv7a-linux-androideabi${MIN_API}-clang GOOS=android GOARCH=arm GOARM=7 go build -ldflags="-s -w"
-        strip_exe=arm-linux-androideabi-strip
-        try $TOOLCHAIN/${strip_exe} client
-        try mv client $TARGET/armeabi-v7a/libkcptun.so
-    fi
-
-    echo "Cross compile kcptun for arm64"
-    if [ ! -f "$TARGET/arm64-v8a/libkcptun.so" ]; then
-        try env CGO_ENABLED=1 CC=$TOOLCHAIN/aarch64-linux-android${MIN_API}-clang GOOS=android GOARCH=arm64 go build -ldflags="-s -w"
-        strip_exe=aarch64-linux-android-strip
-        try $TOOLCHAIN/${strip_exe} client
-        try mv client $TARGET/arm64-v8a/libkcptun.so
-    fi
-
-    echo "Cross compile kcptun for 386"
-    if [ ! -f "$TARGET/x86/libkcptun.so" ]; then
-        try env CGO_ENABLED=1 CC=$TOOLCHAIN/i686-linux-android${MIN_API}-clang GOOS=android GOARCH=386 go build -ldflags="-s -w"
-        strip_exe=i686-linux-android-strip
-        try $TOOLCHAIN/${strip_exe} client
-        try mv client $TARGET/x86/libkcptun.so
-    fi
-
-    echo "Cross compile kcptun for amd64"
-    if [ ! -f "$TARGET/x86_64/libkcptun.so" ]; then
-        try env CGO_ENABLED=1 CC=$TOOLCHAIN/x86_64-linux-android${MIN_API}-clang GOOS=android GOARCH=amd64 go build -ldflags="-s -w"
-        strip_exe=x86_64-linux-android-strip
-        try $TOOLCHAIN/${strip_exe} client
-        try mv client $TARGET/x86_64/libkcptun.so
-    fi
-
-    popd
-
+NDK="${ANDROID_NDK_HOME:-}"
+if [ -z "$NDK" ] && [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+    NDK=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+fi
+if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+    echo "Android NDK not found. Please set ANDROID_NDK_HOME or ANDROID_HOME." >&2
+    exit 1
 fi
 
-echo "Successfully build kcptun"
+TOOLCHAIN=$(find "$NDK/toolchains/llvm/prebuilt" -maxdepth 2 -type d -name bin | head -n 1)
+if [ -z "$TOOLCHAIN" ] || [ ! -d "$TOOLCHAIN" ]; then
+    echo "LLVM toolchain bin directory not found under $NDK" >&2
+    exit 1
+fi
+
+DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+TARGET="$DIR/bin"
+mkdir -p "$TARGET/armeabi-v7a" "$TARGET/arm64-v8a" "$TARGET/x86" "$TARGET/x86_64"
+
+pushd "$DIR/kcptun" >/dev/null
+
+build_abi() {
+    local arch="$1" abi="$2" cc="$3" goarm="${4:-}"
+    local out="$TARGET/$abi/libkcptun.so"
+    echo "Cross-compiling kcptun for $abi (API $MIN_API, 16KB page aligned)..."
+    env GO111MODULE=on CGO_ENABLED=1 GOOS=android GOARCH="$arch" GOARM="$goarm" \
+        CC="$TOOLCHAIN/$cc" CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
+        go build -mod=vendor -trimpath -ldflags="-s -w -X main.VERSION=$VERSION" -o "$out" ./client
+    if [ -x "$TOOLCHAIN/llvm-strip" ]; then
+        "$TOOLCHAIN/llvm-strip" "$out"
+    fi
+}
+
+build_abi arm armeabi-v7a "armv7a-linux-androideabi${MIN_API}-clang" 7
+build_abi arm64 arm64-v8a "aarch64-linux-android${MIN_API}-clang"
+build_abi 386 x86 "i686-linux-android${MIN_API}-clang"
+build_abi amd64 x86_64 "x86_64-linux-android${MIN_API}-clang"
+
+popd >/dev/null
+echo "Successfully built kcptun for all ABIs"

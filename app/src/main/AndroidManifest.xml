@@ -31,8 +31,14 @@
                 android:name="com.github.shadowsocks.plugin.id"
                 android:value="kcptun" />
             <meta-data
+                android:name="com.github.shadowsocks.plugin.executable_path"
+                android:value="libkcptun.so" />
+            <meta-data
+                android:name="com.github.shadowsocks.plugin.supports_udp"
+                android:value="true" />
+            <meta-data
                 android:name="com.github.shadowsocks.plugin.default_config"
-                android:value="crypt=none;mode=normal;mtu=1200;nocomp;dscp=46;parityshard=0" />
+                android:value="crypt=aes-128;mode=fast;mtu=1350;nocomp;smuxver=2;dscp=46;datashard=10;parityshard=3" />
         </provider>
         <activity
             android:name="com.github.shadowsocks.plugin.kcptun.HelpCallback"
